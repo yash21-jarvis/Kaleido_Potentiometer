@@ -16,6 +16,7 @@ import { SymmetrySystem } from './symmetry.js';
 import { TideSystem } from './tides.js';
 import { createLevelRuntime, getLevelConfig } from './levels.js';
 import { GameplayHUD } from './hud.js';
+import { ScoreTracker } from './scoring.js';
 
 const canvas = document.getElementById('game-canvas');
 const uiRoot = document.getElementById('ui-root');
@@ -35,6 +36,7 @@ const twinMotors = new TwinMotors({ leftPos: { x: 200, y: 355 }, rightPos: { x: 
 const stability = new StabilityController();
 const symmetry = new SymmetrySystem();
 const tides = new TideSystem();
+const scoreTracker = new ScoreTracker();
 const hud = new GameplayHUD(uiRoot, {
   onPause: () => engine.setState(GAME_STATES.PAUSED),
   onConfirm: () => {
@@ -300,6 +302,7 @@ function initLevelSession(levelId) {
   symmetry.configure(activeRuntime.networks);
   tides.configure(cfg.tide);
   stability.reset(cfg.stability);
+  scoreTracker.reset(cfg.attemptsAllowed);
   tutorialStep = 0;
   levelElapsed = 0;
 }
@@ -404,34 +407,45 @@ const playingState = {
     const activeNet = board.getActiveNetwork();
     twinMotors.update(dt, activeNet?.reading);
     voltageSystem.update(dt);
+    const alignPct = symmetry.getAverageAlignmentPercent();
+    scoreTracker.recordSample(dt, activeRuntime.networks, alignPct);
 
     stability.update(dt, readings, {
       onStabilized: () => {
         if (tides.reversalsSurvived >= (cfg.requiredCycles || 0)) {
+          const summary = scoreTracker.computeSummary(stability.stability, tides.reversalsSurvived);
+          eng.shared.lastSummary = summary;
           eng.setState(cfg.id === 5 ? GAME_STATES.VICTORY : GAME_STATES.LEVEL_COMPLETE, {
             levelId: cfg.id,
-            time: levelElapsed,
+            ...summary,
           });
         } else {
-          // Keep holding until required tide cycles are survived
           stability.completed = false;
           stability.holdTime = cfg.stability.requiredHoldTime * 0.9;
         }
       },
       onCritical: (reason) => {
-        eng.setState(GAME_STATES.GAME_OVER, { levelId: cfg.id, reason });
+        scoreTracker.useAttempt();
+        const summary = scoreTracker.computeSummary(stability.stability, tides.reversalsSurvived);
+        eng.shared.lastSummary = summary;
+        eng.setState(GAME_STATES.GAME_OVER, {
+          levelId: cfg.id,
+          reason,
+          attemptsRemaining: scoreTracker.getAttemptsRemaining(),
+          ...summary,
+        });
       },
     });
     board.prismCharge = stability.prismCharge;
 
     hud.update({
       elapsed: levelElapsed,
-      attemptsRemaining: cfg.attemptsAllowed,
+      attemptsRemaining: scoreTracker.getAttemptsRemaining(),
       networksBalanced: readings.filter((r) => r.balanced).length,
       totalNetworks: activeRuntime.networks.length,
       activeNetwork: activeNet,
       tideState: tides.getState(),
-      alignmentPct: symmetry.getAverageAlignmentPercent(),
+      alignmentPct: alignPct,
       stabilityPct: stability.stability,
     });
 
