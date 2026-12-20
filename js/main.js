@@ -4,7 +4,7 @@
  */
 
 import { GameEngine, GAME_STATES } from './game.js';
-import { THEME, hexAlpha, ICONS, createGlassButton, showToast } from './interface.js';
+import { THEME, hexAlpha, ICONS, createGlassButton, createPearlStars, showToast } from './interface.js';
 import { ParticlePool, CathedralBackground } from './particles.js';
 import { PotentiometerBoard } from './potentiometer.js';
 import { InputController } from './controls.js';
@@ -17,6 +17,7 @@ import { TideSystem } from './tides.js';
 import { createLevelRuntime, getLevelConfig } from './levels.js';
 import { GameplayHUD } from './hud.js';
 import { ScoreTracker } from './scoring.js';
+import { loadProgress, recordLevelWin, isStorageAvailable } from './storage.js';
 
 const canvas = document.getElementById('game-canvas');
 const uiRoot = document.getElementById('ui-root');
@@ -81,14 +82,7 @@ engine.shared.symmetry = symmetry;
 engine.shared.shardManager = shardManager;
 
 function getNextUnlockedLevel() {
-  try {
-    const raw = localStorage.getItem('kaleido_progress_v1');
-    if (!raw) return 1;
-    const parsed = JSON.parse(raw);
-    return Math.min(5, Math.max(1, Number(parsed.unlockedLevel) || 1));
-  } catch {
-    return 1;
-  }
+  return loadProgress().unlockedLevel;
 }
 
 function drawMenuRoseWindow(ctx, cx, cy, radius, time) {
@@ -845,6 +839,215 @@ const pausedState = {
   },
 };
 
+// --- LEVEL COMPLETE STATE ---
+function animateStatCounter(el, target, suffix = '') {
+  const start = performance.now();
+  const dur = 520;
+  const tick = (now) => {
+    const t = Math.min(1, (now - start) / dur);
+    el.textContent = `${Math.round(target * t)}${suffix}`;
+    if (t < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+const levelCompleteState = {
+  enter(eng, _prev, payload = {}) {
+    const levelId = payload.levelId || eng.shared.currentLevel || 1;
+    const stars = payload.stars ?? 3;
+    const score = payload.score ?? 1200;
+    recordLevelWin(levelId, stars, score);
+    uiRoot.innerHTML = '';
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop screen-enter';
+    const card = document.createElement('div');
+    card.className = 'glass-panel glass-panel--arch modal-card';
+    card.innerHTML = `
+      <h2 class="screen-title">LEVEL RESTORED!</h2>
+      <div data-ref="starsMount"></div>
+      <div style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:left;font-size:0.9rem;background:rgba(7,29,53,0.5);padding:12px;border-radius:12px;border:1px solid var(--lead-line);">
+        <div>Voltage Accuracy: <strong data-stat="vAcc" style="color:var(--c-turquoise)">0%</strong></div>
+        <div>Alignment: <strong data-stat="aAcc" style="color:var(--c-crystal-blue)">0%</strong></div>
+        <div>Time: <strong style="color:var(--c-pearl-white)">${Math.round(payload.time || 0)}s</strong></div>
+        <div>Tide Reversals: <strong style="color:var(--c-violet-prism)">${payload.reversalsSurvived ?? 0}</strong></div>
+        <div>Stability Score: <strong data-stat="stab" style="color:var(--c-golden-glass)">0%</strong></div>
+        <div>Total Score: <strong data-stat="score" style="color:var(--c-golden-glass)">0</strong></div>
+      </div>
+      <div class="modal-actions"></div>
+    `;
+    card.querySelector('[data-ref="starsMount"]').appendChild(createPearlStars(stars, true));
+    animateStatCounter(card.querySelector('[data-stat="vAcc"]'), payload.voltageAccuracy ?? 95, '%');
+    animateStatCounter(card.querySelector('[data-stat="aAcc"]'), payload.alignmentAccuracy ?? 98, '%');
+    animateStatCounter(card.querySelector('[data-stat="stab"]'), payload.stabilityScore ?? 90, '%');
+    animateStatCounter(card.querySelector('[data-stat="score"]'), score, '');
+
+    const actions = card.querySelector('.modal-actions');
+    if (levelId < 5) {
+      const nextBtn = createGlassButton({
+        label: 'NEXT LEVEL',
+        variant: 'primary',
+        icon: ICONS.arrowRight,
+        onClick: () => eng.setState(GAME_STATES.LEVEL_INTRO, { levelId: levelId + 1 }),
+      });
+      actions.appendChild(nextBtn);
+    }
+    actions.appendChild(createGlassButton({
+      label: 'REPLAY LEVEL',
+      variant: 'secondary',
+      onClick: () => eng.setState(GAME_STATES.PLAYING, { levelId, fresh: true }),
+    }));
+    actions.appendChild(createGlassButton({
+      label: 'LEVEL SELECT',
+      variant: 'secondary',
+      onClick: () => eng.setState(GAME_STATES.LEVEL_SELECT),
+    }));
+    actions.appendChild(createGlassButton({
+      label: 'MAIN MENU',
+      variant: 'ghost',
+      onClick: () => eng.setState(GAME_STATES.MENU),
+    }));
+
+    backdrop.appendChild(card);
+    uiRoot.appendChild(backdrop);
+    actions.firstElementChild?.focus();
+  },
+  exit() { uiRoot.innerHTML = ''; },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    particles.render(ctx);
+  },
+};
+
+// --- GAME OVER STATE ---
+const gameOverState = {
+  enter(eng, _prev, payload = {}) {
+    const levelId = payload.levelId || eng.shared.currentLevel || 1;
+    uiRoot.innerHTML = '';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop screen-enter';
+    const card = document.createElement('div');
+    card.className = 'glass-panel glass-panel--arch modal-card';
+    card.innerHTML = `
+      <h2 class="screen-title" style="color:var(--c-rose-pink)">THE PRISM IS UNSTABLE</h2>
+      <p style="margin:0;color:var(--c-pearl-white)">${payload.reason || 'Critical voltage imbalance occurred.'}</p>
+      <div class="modal-actions"></div>
+    `;
+    const actions = card.querySelector('.modal-actions');
+    const retryBtn = createGlassButton({
+      label: 'TRY AGAIN',
+      variant: 'primary',
+      icon: ICONS.play,
+      onClick: () => eng.setState(GAME_STATES.PLAYING, { levelId, fresh: true }),
+    });
+    actions.append(
+      retryBtn,
+      createGlassButton({
+        label: 'LEVEL SELECT',
+        variant: 'secondary',
+        onClick: () => eng.setState(GAME_STATES.LEVEL_SELECT),
+      }),
+      createGlassButton({
+        label: 'MAIN MENU',
+        variant: 'ghost',
+        onClick: () => eng.setState(GAME_STATES.MENU),
+      })
+    );
+    backdrop.appendChild(card);
+    uiRoot.appendChild(backdrop);
+    retryBtn.focus();
+  },
+  exit() { uiRoot.innerHTML = ''; },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    particles.render(ctx);
+  },
+};
+
+// --- FINAL VICTORY STATE ---
+let victoryBurstAcc = 0;
+const victoryState = {
+  enter(eng, _prev, payload = {}) {
+    recordLevelWin(5, payload.stars ?? 3, payload.score ?? 2500);
+    background.setPreset(5);
+    const prog = loadProgress();
+    const totalStars = Object.values(prog.stars).reduce((a, b) => a + b, 0);
+    uiRoot.innerHTML = '';
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop screen-enter';
+    const card = document.createElement('div');
+    card.className = 'glass-panel glass-panel--arch modal-card';
+    card.innerHTML = `
+      <h2 class="screen-title" style="color:var(--c-golden-glass)">THE TIDAL PRISM IS RESTORED!</h2>
+      <p style="margin:0;color:var(--c-turquoise)">All five stained-glass chambers resonate in harmony. The Sunken Glass Kingdom shines anew!</p>
+      <div style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:left;font-size:0.9rem;background:rgba(7,29,53,0.55);padding:12px;border-radius:12px;border:1px solid var(--lead-gold);">
+        <div>Final Score: <strong style="color:var(--c-golden-glass)">${payload.score ?? 2500}</strong></div>
+        <div>Chamber Time: <strong style="color:var(--c-pearl-white)">${Math.round(payload.time || 0)}s</strong></div>
+        <div>Overall Accuracy: <strong style="color:var(--c-turquoise)">${payload.voltageAccuracy ?? 94}%</strong></div>
+        <div>Total Pearl Stars: <strong style="color:var(--c-golden-glass)">${totalStars} / 15</strong></div>
+      </div>
+      <div class="modal-actions"></div>
+    `;
+    const actions = card.querySelector('.modal-actions');
+    const playAgainBtn = createGlassButton({
+      label: 'PLAY AGAIN',
+      variant: 'primary',
+      icon: ICONS.play,
+      onClick: () => eng.setState(GAME_STATES.LEVEL_INTRO, { levelId: 1 }),
+    });
+    actions.append(
+      playAgainBtn,
+      createGlassButton({
+        label: 'LEVEL SELECT',
+        variant: 'secondary',
+        onClick: () => eng.setState(GAME_STATES.LEVEL_SELECT),
+      }),
+      createGlassButton({
+        label: 'MAIN MENU',
+        variant: 'ghost',
+        onClick: () => eng.setState(GAME_STATES.MENU),
+      })
+    );
+    backdrop.appendChild(card);
+    uiRoot.appendChild(backdrop);
+    playAgainBtn.focus();
+  },
+  exit() { uiRoot.innerHTML = ''; },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    victoryBurstAcc += dt * 12;
+    while (victoryBurstAcc >= 1) {
+      victoryBurstAcc -= 1;
+      particles.spawn({
+        type: 'energy',
+        x: eng.logicalWidth / 2 + (Math.random() - 0.5) * 420,
+        y: eng.logicalHeight / 2 + (Math.random() - 0.5) * 260,
+        vx: (Math.random() - 0.5) * 60,
+        vy: -30 - Math.random() * 60,
+        size: 4 + Math.random() * 4,
+        alpha: 0.85,
+        maxLife: 2.2,
+        color: Math.random() < 0.5 ? THEME.GOLDEN_GLASS : THEME.TURQUOISE,
+      });
+    }
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    drawMenuRoseWindow(ctx, eng.logicalWidth / 2, eng.logicalHeight / 2, 310, eng.elapsed * 1.4);
+    particles.render(ctx);
+  },
+};
+
 engine.registerState(GAME_STATES.MENU, menuState);
 engine.registerState(GAME_STATES.PLAYING, playingState);
 engine.registerState(GAME_STATES.LEVEL_SELECT, createPlaceholderScreen('LEVEL SELECT'));
@@ -853,9 +1056,13 @@ engine.registerState(GAME_STATES.SETTINGS, createPlaceholderScreen('SETTINGS'));
 engine.registerState(GAME_STATES.CREDITS, createPlaceholderScreen('CREDITS'));
 engine.registerState(GAME_STATES.LEVEL_INTRO, levelIntroState);
 engine.registerState(GAME_STATES.PAUSED, pausedState);
-engine.registerState(GAME_STATES.LEVEL_COMPLETE, createPlaceholderScreen('LEVEL RESTORED'));
-engine.registerState(GAME_STATES.GAME_OVER, createPlaceholderScreen('THE PRISM IS UNSTABLE'));
-engine.registerState(GAME_STATES.VICTORY, createPlaceholderScreen('THE TIDAL PRISM IS RESTORED'));
+engine.registerState(GAME_STATES.LEVEL_COMPLETE, levelCompleteState);
+engine.registerState(GAME_STATES.GAME_OVER, gameOverState);
+engine.registerState(GAME_STATES.VICTORY, victoryState);
+
+if (!isStorageAvailable()) {
+  showToast('Local storage unavailable: progress will not persist.', 4000);
+}
 
 setupAudioHint();
 runLoadingScreen(() => {
