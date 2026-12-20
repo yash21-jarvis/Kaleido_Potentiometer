@@ -15,6 +15,7 @@ import { StabilityController } from './player.js';
 import { SymmetrySystem } from './symmetry.js';
 import { TideSystem } from './tides.js';
 import { createLevelRuntime, getLevelConfig } from './levels.js';
+import { GameplayHUD } from './hud.js';
 
 const canvas = document.getElementById('game-canvas');
 const uiRoot = document.getElementById('ui-root');
@@ -34,6 +35,30 @@ const twinMotors = new TwinMotors({ leftPos: { x: 200, y: 355 }, rightPos: { x: 
 const stability = new StabilityController();
 const symmetry = new SymmetrySystem();
 const tides = new TideSystem();
+const hud = new GameplayHUD(uiRoot, {
+  onPause: () => engine.setState(GAME_STATES.PAUSED),
+  onConfirm: () => {
+    shardManager.confirmSelected();
+    const net = board.getActiveNetwork();
+    if (net) symmetry.alignTowardTarget(net.id, 0.75);
+  },
+  onSwitchNetwork: () => {
+    if (board.switchNetwork(1)) {
+      const net = board.getActiveNetwork();
+      showToast(`Network: ${net.name}`, 1200);
+    }
+  },
+  onToggleAssist: () => {
+    const on = symmetry.toggleAssist();
+    showToast(`Alignment Assist: ${on ? 'ON' : 'OFF'}`, 1300);
+  },
+  onNudgeShard: (delta) => {
+    const shard = board.getSelectedShard();
+    if (shard) {
+      shardManager.nudgeShard(shard, delta);
+    }
+  },
+});
 
 const shardManager = new ShardManager(board, {
   onConfirmSound: () => showToast('Shard position confirmed', 1100),
@@ -334,10 +359,12 @@ const playingState = {
     if (payload.fresh || !activeRuntime || prevState !== GAME_STATES.PAUSED) {
       initLevelSession(payload.levelId || eng.shared.currentLevel || 1);
     }
+    hud.mount(activeRuntime.config);
     inputController.attach();
   },
   exit() {
     inputController.detach();
+    hud.unmount();
     dragTarget = null;
     uiRoot.innerHTML = '';
   },
@@ -396,6 +423,17 @@ const playingState = {
       },
     });
     board.prismCharge = stability.prismCharge;
+
+    hud.update({
+      elapsed: levelElapsed,
+      attemptsRemaining: cfg.attemptsAllowed,
+      networksBalanced: readings.filter((r) => r.balanced).length,
+      totalNetworks: activeRuntime.networks.length,
+      activeNetwork: activeNet,
+      tideState: tides.getState(),
+      alignmentPct: symmetry.getAverageAlignmentPercent(),
+      stabilityPct: stability.stability,
+    });
 
     background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
     particles.update(dt, eng.logicalWidth, eng.logicalHeight);

@@ -1,1 +1,173 @@
-/* Gameplay HUD & overlays (populated in Phase 19+) */
+/* Gameplay Stained-Glass HUD — never covers central rose window */
+
+.hud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: var(--space-2);
+  gap: var(--space-1);
+}
+
+.hud-layer > * {
+  pointer-events: none;
+}
+
+.hud-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.hud-box {
+  pointer-events: auto;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.88rem;
+}
+
+.hud-level-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hud-level-name {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  color: var(--c-golden-glass);
+}
+
+.hud-objective {
+  font-size: 0.8rem;
+  color: var(--c-pearl-white);
+  opacity: 0.9;
+}
+
+.hud-tide-badge {
+  pointer-events: auto;
+  padding: 8px 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  border: 1.5px solid var(--c-crystal-blue);
+  background: rgba(7, 29, 53, 0.84);
+  color: var(--c-crystal-blue);
+  transition: border-color 0.25s ease, color 0.25s ease;
+}
+
+.hud-tide-badge.is-flood {
+  border-color: var(--c-violet-prism);
+  color: var(--c-violet-prism);
+}
+
+.hud-tide-badge.is-warning {
+  border-color: var(--c-golden-glass);
+  color: var(--c-golden-glass);
+  animation: goldenPulse 0.8s ease-in-out infinite;
+}
+
+.hud-middle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.hud-motor-card {
+  pointer-events: auto;
+  width: 168px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.84rem;
+}
+
+.hud-motor-card__title {
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  color: var(--c-golden-glass);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-motor-card__readout {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.hud-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.hud-controls-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.hud-status-strip {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.hud-stat-good { color: var(--c-turquoise); }
+.hud-stat-near { color: var(--c-golden-glass); }
+.hud-stat-bad { color: var(--c-rose-pink); }
+
+/* Pause & Modal Overlays */
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(7, 29, 53, 0.72);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-3);
+  z-index: 30;
+}
+
+.modal-card {
+  width: min(480px, 94vw);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-2);
+}
+
+.modal-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: var(--space-1);
+}
+
+.modal-actions .glass-btn {
+  width: 100%;
+}
