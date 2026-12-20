@@ -520,6 +520,39 @@ function renderLevelFlavour(ctx, cfg, runtime, brd, width, height) {
       ctx.fillText(`${net.name} ${ok ? '✓' : ''}`, x + 28, y + 21);
     });
     ctx.restore();
+  } else if (flavour === 'observatory') {
+    // Level 4: Star-chart observatory rings & 4 ring-shaped lens chips
+    ctx.save();
+    ctx.strokeStyle = hexAlpha(THEME.CRYSTAL_BLUE, 0.25);
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.arc(brd.cx, brd.cy, brd.radius + 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const startX = width / 2 - 270;
+    runtime.networks.forEach((net, idx) => {
+      const x = startX + idx * 180;
+      const y = 104;
+      const isSel = idx === brd.activeNetworkIndex;
+      const ok = net.reading?.balanced;
+      ctx.fillStyle = hexAlpha(THEME.MIDNIGHT_OCEAN, 0.85);
+      ctx.strokeStyle = isSel ? THEME.GOLDEN_GLASS : hexAlpha(net.color, 0.7);
+      ctx.lineWidth = isSel ? 2.4 : 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = ok ? THEME.TURQUOISE : net.color;
+      ctx.font = '700 11px Nunito, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(ok ? '✓' : `${idx + 1}`, x, y + 4);
+      ctx.fillStyle = THEME.PEARL_WHITE;
+      ctx.fillText(net.name, x, y + 36);
+    });
+    ctx.restore();
   }
 }
 
