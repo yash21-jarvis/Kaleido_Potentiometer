@@ -4,7 +4,16 @@
  */
 
 import { GameEngine, GAME_STATES } from './game.js';
-import { THEME, hexAlpha, ICONS, createGlassButton, createPearlStars, showToast } from './interface.js';
+import {
+  THEME,
+  hexAlpha,
+  ICONS,
+  createGlassButton,
+  createGlassSlider,
+  createShellToggle,
+  createPearlStars,
+  showToast,
+} from './interface.js';
 import { ParticlePool, CathedralBackground } from './particles.js';
 import { PotentiometerBoard } from './potentiometer.js';
 import { InputController } from './controls.js';
@@ -14,10 +23,18 @@ import { TwinMotors } from './twinMotors.js';
 import { StabilityController } from './player.js';
 import { SymmetrySystem } from './symmetry.js';
 import { TideSystem } from './tides.js';
-import { createLevelRuntime, getLevelConfig } from './levels.js';
+import { LEVELS, createLevelRuntime, getLevelConfig } from './levels.js';
 import { GameplayHUD } from './hud.js';
 import { ScoreTracker } from './scoring.js';
-import { loadProgress, recordLevelWin, isStorageAvailable } from './storage.js';
+import {
+  loadProgress,
+  recordLevelWin,
+  resetProgress,
+  loadSettings,
+  saveSettings,
+  isStorageAvailable,
+} from './storage.js';
+import { AudioEngine } from './audio.js';
 
 const canvas = document.getElementById('game-canvas');
 const uiRoot = document.getElementById('ui-root');
@@ -30,6 +47,20 @@ const engine = new GameEngine(canvas, {
 
 const particles = new ParticlePool(240);
 const background = new CathedralBackground();
+const audio = new AudioEngine();
+let userSettings = loadSettings();
+
+function applyUserSettings(next) {
+  userSettings = { ...userSettings, ...next };
+  saveSettings(userSettings);
+  audio.applySettings(userSettings);
+  particles.enabled = Boolean(userSettings.particles);
+  particles.quality = userSettings.quality || 'high';
+  particles.reducedMotion = Boolean(userSettings.reducedMotion);
+  background.reducedMotion = Boolean(userSettings.reducedMotion);
+  document.body.classList.toggle('reduced-motion', Boolean(userSettings.reducedMotion));
+}
+applyUserSettings(userSettings);
 
 const board = new PotentiometerBoard({ x: 640, y: 355, radius: 205 });
 const voltageSystem = new VoltageSystem();
@@ -64,7 +95,11 @@ const hud = new GameplayHUD(uiRoot, {
 });
 
 const shardManager = new ShardManager(board, {
-  onConfirmSound: () => showToast('Shard position confirmed', 1100),
+  onSlideSound: (pos) => audio.playSlide(pos),
+  onConfirmSound: () => {
+    audio.playConfirm();
+    showToast('Shard position confirmed', 1100);
+  },
   onInspectTarget: (info) => {
     const pct = Math.round(info.marker * 100);
     showToast(`Target Marker: ${pct}% along track`, 1800);
@@ -141,6 +176,8 @@ function setupAudioHint() {
   }
   const unlock = () => {
     engine.shared.audioUnlocked = true;
+    audio.unlock();
+    audio.startMusic('calm');
     hint.classList.add('is-hidden');
     window.removeEventListener('pointerdown', unlock);
     window.removeEventListener('keydown', unlock);
@@ -408,8 +445,14 @@ const playingState = {
     }
 
     tides.update(dt, {
-      onWarning: () => showToast('Tide Reversal Imminent!', 2200),
-      onReversal: (mode) => showToast(`Tide Reversed: ${mode.toUpperCase()}`, 1800),
+      onWarning: () => {
+        audio.playTideWarning();
+        showToast('Tide Reversal Imminent!', 2200);
+      },
+      onReversal: (mode) => {
+        audio.playTideReversal();
+        showToast(`Tide Reversed: ${mode.toUpperCase()}`, 1800);
+      },
     });
     background.setTideMode(tides.mode);
 
@@ -427,6 +470,7 @@ const playingState = {
     stability.update(dt, readings, {
       onStabilized: () => {
         if (tides.reversalsSurvived >= (cfg.requiredCycles || 0)) {
+          audio.playLevelComplete();
           const summary = scoreTracker.computeSummary(stability.stability, tides.reversalsSurvived);
           eng.shared.lastSummary = summary;
           eng.setState(cfg.id === 5 ? GAME_STATES.VICTORY : GAME_STATES.LEVEL_COMPLETE, {
@@ -439,6 +483,7 @@ const playingState = {
         }
       },
       onCritical: (reason) => {
+        audio.playGameOver();
         scoreTracker.useAttempt();
         const summary = scoreTracker.computeSummary(stability.stability, tides.reversalsSurvived);
         eng.shared.lastSummary = summary;
@@ -1266,11 +1311,240 @@ const creditsState = {
   },
 };
 
+// --- LEVEL SELECT STATE ---
+let lsKeyFn = null;
+const levelSelectState = {
+  enter(eng) {
+    const prog = loadProgress();
+    uiRoot.innerHTML = '';
+    const shell = document.createElement('div');
+    shell.className = 'screen-shell screen-enter';
+    const panel = document.createElement('div');
+    panel.className = 'glass-panel glass-panel--arch screen-panel';
+    panel.innerHTML = `
+      <div class="screen-header">
+        <h2 class="screen-title">LEVEL SELECT</h2>
+        <div data-ref="backMount"></div>
+      </div>
+      <div data-ref="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;"></div>
+    `;
+
+    const backBtn = createGlassButton({
+      label: 'BACK',
+      variant: 'secondary',
+      icon: ICONS.arrowLeft,
+      onClick: () => eng.setState(GAME_STATES.MENU),
+    });
+    panel.querySelector('[data-ref="backMount"]').appendChild(backBtn);
+
+    const grid = panel.querySelector('[data-ref="grid"]');
+    LEVELS.forEach((lvl) => {
+      const unlocked = lvl.id <= prog.unlockedLevel;
+      const isLast = lvl.id === prog.lastPlayedLevel;
+      const card = document.createElement('div');
+      card.className = 'glass-panel glass-panel--shimmer';
+      card.style.cssText = `padding:14px;display:flex;flex-direction:column;gap:8px;border-color:${isLast ? THEME.GOLDEN_GLASS : lvl.theme.accentColors[1]};`;
+
+      const swatch = lvl.theme.accentColors
+        .map((c) => `<span style="width:12px;height:12px;border-radius:50%;background:${c};display:inline-block;border:1px solid rgba(243,241,233,0.4);"></span>`)
+        .join('');
+
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-family:var(--font-display);color:var(--c-golden-glass);font-weight:700;">CHAMBER ${lvl.id}</span>
+          <span style="font-size:0.75rem;padding:2px 8px;border-radius:999px;border:1px solid var(--lead-line);color:var(--c-crystal-blue);">${lvl.difficulty}</span>
+        </div>
+        <div style="font-weight:700;font-size:1rem;">${lvl.name}</div>
+        <div style="display:flex;gap:6px;align-items:center;">${swatch}</div>
+        <div data-ref="stars"></div>
+        <div style="font-size:0.82rem;color:var(--c-crystal-blue);">Best: ${prog.bestScores[lvl.id] || 0}</div>
+        <div data-ref="btnMount"></div>
+      `;
+      card.querySelector('[data-ref="stars"]').appendChild(createPearlStars(prog.stars[lvl.id] || 0));
+      const playBtn = createGlassButton({
+        label: unlocked ? 'ENTER CHAMBER' : 'LOCKED',
+        variant: unlocked ? 'primary' : 'secondary',
+        icon: unlocked ? ICONS.play : ICONS.lock,
+        disabled: !unlocked,
+        lockedTooltip: `Complete Chamber ${lvl.id - 1} to unlock`,
+        selected: isLast && unlocked,
+        onClick: () => eng.setState(GAME_STATES.LEVEL_INTRO, { levelId: lvl.id }),
+      });
+      card.querySelector('[data-ref="btnMount"]').appendChild(playBtn);
+      grid.appendChild(card);
+    });
+
+    shell.appendChild(panel);
+    uiRoot.appendChild(shell);
+    backBtn.focus();
+
+    lsKeyFn = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        eng.setState(GAME_STATES.MENU);
+      }
+    };
+    window.addEventListener('keydown', lsKeyFn);
+  },
+  exit() {
+    if (lsKeyFn) {
+      window.removeEventListener('keydown', lsKeyFn);
+      lsKeyFn = null;
+    }
+    uiRoot.innerHTML = '';
+  },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    particles.render(ctx);
+  },
+};
+
+// --- SETTINGS STATE ---
+let settingsKeyFn = null;
+const settingsState = {
+  enter(eng, _prev, payload = {}) {
+    const returnTo = payload.returnTo || GAME_STATES.MENU;
+    uiRoot.innerHTML = '';
+    const shell = document.createElement('div');
+    shell.className = 'screen-shell screen-enter';
+    const panel = document.createElement('div');
+    panel.className = 'glass-panel glass-panel--arch screen-panel';
+    panel.innerHTML = `
+      <div class="screen-header">
+        <h2 class="screen-title">SETTINGS</h2>
+        <div data-ref="backMount"></div>
+      </div>
+      <div data-ref="controls" style="display:flex;flex-direction:column;gap:8px;"></div>
+    `;
+    const backBtn = createGlassButton({
+      label: 'BACK',
+      variant: 'secondary',
+      icon: ICONS.arrowLeft,
+      onClick: () => eng.setState(returnTo),
+    });
+    panel.querySelector('[data-ref="backMount"]').appendChild(backBtn);
+
+    const list = panel.querySelector('[data-ref="controls"]');
+    list.appendChild(createGlassSlider({
+      id: 'set-master',
+      label: 'Master Volume',
+      value: userSettings.masterVolume,
+      onChange: (v) => {
+        applyUserSettings({ masterVolume: v });
+        audio.playSlide(0.5);
+      },
+    }));
+    list.appendChild(createGlassSlider({
+      id: 'set-music',
+      label: 'Music Volume',
+      value: userSettings.musicVolume,
+      onChange: (v) => applyUserSettings({ musicVolume: v }),
+    }));
+    list.appendChild(createGlassSlider({
+      id: 'set-sfx',
+      label: 'Sound Effects Volume',
+      value: userSettings.sfxVolume,
+      onChange: (v) => {
+        applyUserSettings({ sfxVolume: v });
+        audio.playConfirm();
+      },
+    }));
+    list.appendChild(createShellToggle({
+      id: 'set-mute',
+      label: 'Mute All Audio',
+      checked: userSettings.muted,
+      onChange: (v) => applyUserSettings({ muted: v }),
+    }));
+    list.appendChild(createShellToggle({
+      id: 'set-particles',
+      label: 'Particle Effects',
+      checked: userSettings.particles,
+      onChange: (v) => applyUserSettings({ particles: v }),
+    }));
+    list.appendChild(createShellToggle({
+      id: 'set-shake',
+      label: 'Screen Shake',
+      checked: userSettings.screenShake,
+      onChange: (v) => applyUserSettings({ screenShake: v }),
+    }));
+    list.appendChild(createShellToggle({
+      id: 'set-reduced',
+      label: 'Reduced Motion',
+      checked: userSettings.reducedMotion,
+      onChange: (v) => applyUserSettings({ reducedMotion: v }),
+    }));
+
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;';
+    btnRow.appendChild(createGlassButton({
+      label: 'TOGGLE FULLSCREEN',
+      variant: 'secondary',
+      onClick: () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      },
+    }));
+    let confirmReset = false;
+    const resetBtn = createGlassButton({
+      label: 'RESET PROGRESS',
+      variant: 'ghost',
+      onClick: () => {
+        if (!confirmReset) {
+          confirmReset = true;
+          resetBtn.querySelector('.glass-btn__label').textContent = 'CLICK AGAIN TO CONFIRM RESET';
+          showToast('Click again to permanently reset all stars and unlocks', 2600);
+          return;
+        }
+        resetProgress();
+        confirmReset = false;
+        resetBtn.querySelector('.glass-btn__label').textContent = 'PROGRESS RESET ✓';
+        showToast('Progress reset to Chamber 1', 2000);
+      },
+    });
+    btnRow.appendChild(resetBtn);
+    list.appendChild(btnRow);
+
+    shell.appendChild(panel);
+    uiRoot.appendChild(shell);
+    backBtn.focus();
+
+    settingsKeyFn = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        eng.setState(returnTo);
+      }
+    };
+    window.addEventListener('keydown', settingsKeyFn);
+  },
+  exit() {
+    if (settingsKeyFn) {
+      window.removeEventListener('keydown', settingsKeyFn);
+      settingsKeyFn = null;
+    }
+    uiRoot.innerHTML = '';
+  },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    particles.render(ctx);
+  },
+};
+
 engine.registerState(GAME_STATES.MENU, menuState);
 engine.registerState(GAME_STATES.PLAYING, playingState);
-engine.registerState(GAME_STATES.LEVEL_SELECT, createPlaceholderScreen('LEVEL SELECT'));
+engine.registerState(GAME_STATES.LEVEL_SELECT, levelSelectState);
 engine.registerState(GAME_STATES.HOW_TO_PLAY, howToPlayState);
-engine.registerState(GAME_STATES.SETTINGS, createPlaceholderScreen('SETTINGS'));
+engine.registerState(GAME_STATES.SETTINGS, settingsState);
 engine.registerState(GAME_STATES.CREDITS, creditsState);
 engine.registerState(GAME_STATES.LEVEL_INTRO, levelIntroState);
 engine.registerState(GAME_STATES.PAUSED, pausedState);
