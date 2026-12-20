@@ -489,6 +489,37 @@ function renderLevelFlavour(ctx, cfg, runtime, brd, width, height) {
       ctx.fillText(txt, width / 2, y + 5);
     });
     ctx.restore();
+  } else if (flavour === 'labyrinth') {
+    // Level 3: Three colour-tagged network chips
+    ctx.save();
+    const chipW = 195;
+    const gap = 14;
+    const startX = width / 2 - (chipW * 3 + gap * 2) / 2;
+    runtime.networks.forEach((net, idx) => {
+      const x = startX + idx * (chipW + gap);
+      const y = 94;
+      const isSel = idx === brd.activeNetworkIndex;
+      const ok = net.reading?.balanced;
+      ctx.fillStyle = hexAlpha(THEME.MIDNIGHT_OCEAN, 0.82);
+      ctx.strokeStyle = isSel ? THEME.GOLDEN_GLASS : net.color;
+      ctx.lineWidth = isSel ? 2.4 : 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, chipW, 34, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      // Colour tag dot
+      ctx.fillStyle = net.color;
+      ctx.beginPath();
+      ctx.arc(x + 16, y + 17, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = ok ? THEME.TURQUOISE : THEME.PEARL_WHITE;
+      ctx.font = '700 12px Nunito, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${net.name} ${ok ? '✓' : ''}`, x + 28, y + 21);
+    });
+    ctx.restore();
   }
 }
 
