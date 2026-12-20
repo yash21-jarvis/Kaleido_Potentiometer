@@ -1,11 +1,20 @@
 /**
  * Kaleido Potentiometer — The Tidal Prism (G1183)
- * Entry point: initializes GameEngine, background, particles, and states.
+ * Entry point & State Machine wiring.
  */
 
 import { GameEngine, GAME_STATES } from './game.js';
-import { THEME, hexAlpha, ICONS, createGlassButton } from './interface.js';
+import { THEME, hexAlpha, ICONS, createGlassButton, showToast } from './interface.js';
 import { ParticlePool, CathedralBackground } from './particles.js';
+import { PotentiometerBoard } from './potentiometer.js';
+import { InputController } from './controls.js';
+import { ShardManager } from './shards.js';
+import { VoltageSystem } from './voltage.js';
+import { TwinMotors } from './twinMotors.js';
+import { StabilityController } from './player.js';
+import { SymmetrySystem } from './symmetry.js';
+import { TideSystem } from './tides.js';
+import { createLevelRuntime, getLevelConfig } from './levels.js';
 
 const canvas = document.getElementById('game-canvas');
 const uiRoot = document.getElementById('ui-root');
@@ -19,10 +28,30 @@ const engine = new GameEngine(canvas, {
 const particles = new ParticlePool(240);
 const background = new CathedralBackground();
 
+const board = new PotentiometerBoard({ x: 640, y: 355, radius: 205 });
+const voltageSystem = new VoltageSystem();
+const twinMotors = new TwinMotors({ leftPos: { x: 200, y: 355 }, rightPos: { x: 1080, y: 355 } });
+const stability = new StabilityController();
+const symmetry = new SymmetrySystem();
+const tides = new TideSystem();
+
+const shardManager = new ShardManager(board, {
+  onConfirmSound: () => showToast('Shard position confirmed', 1100),
+  onInspectTarget: (info) => {
+    const pct = Math.round(info.marker * 100);
+    showToast(`Target Marker: ${pct}% along track`, 1800);
+  },
+});
+
 engine.shared.particles = particles;
 engine.shared.background = background;
 engine.shared.audioUnlocked = false;
 engine.shared.currentLevel = 1;
+engine.shared.board = board;
+engine.shared.stability = stability;
+engine.shared.tides = tides;
+engine.shared.symmetry = symmetry;
+engine.shared.shardManager = shardManager;
 
 function getNextUnlockedLevel() {
   try {
@@ -35,14 +64,9 @@ function getNextUnlockedLevel() {
   }
 }
 
-/**
- * Draw the giant animated stained-glass rose window behind the main menu.
- */
 function drawMenuRoseWindow(ctx, cx, cy, radius, time) {
   ctx.save();
   ctx.translate(cx, cy);
-
-  // Outer golden & pearl aura
   const glow = ctx.createRadialGradient(0, 0, radius * 0.15, 0, 0, radius * 1.15);
   glow.addColorStop(0, hexAlpha(THEME.GOLDEN_GLASS, 0.22));
   glow.addColorStop(0.55, hexAlpha(THEME.TURQUOISE, 0.14));
@@ -53,27 +77,17 @@ function drawMenuRoseWindow(ctx, cx, cy, radius, time) {
   ctx.fill();
 
   const petals = 12;
-  const palette = [
-    THEME.TURQUOISE,
-    THEME.CRYSTAL_BLUE,
-    THEME.VIOLET_PRISM,
-    THEME.ROSE_PINK,
-    THEME.GOLDEN_GLASS,
-  ];
+  const palette = [THEME.TURQUOISE, THEME.CRYSTAL_BLUE, THEME.VIOLET_PRISM, THEME.ROSE_PINK, THEME.GOLDEN_GLASS];
 
-  // Rotating outer stained-glass facets
   ctx.save();
   ctx.rotate(time * 0.05);
   for (let i = 0; i < petals; i++) {
     const a0 = (i / petals) * Math.PI * 2;
     const a1 = ((i + 1) / petals) * Math.PI * 2;
     const mid = (a0 + a1) * 0.5;
-    const col = palette[i % palette.length];
-
-    ctx.fillStyle = hexAlpha(col, 0.26);
+    ctx.fillStyle = hexAlpha(palette[i % palette.length], 0.26);
     ctx.strokeStyle = hexAlpha(THEME.PEARL_WHITE, 0.32);
     ctx.lineWidth = 2;
-
     ctx.beginPath();
     ctx.moveTo(Math.cos(a0) * radius * 0.32, Math.sin(a0) * radius * 0.32);
     ctx.lineTo(Math.cos(a0) * radius * 0.92, Math.sin(a0) * radius * 0.92);
@@ -86,34 +100,11 @@ function drawMenuRoseWindow(ctx, cx, cy, radius, time) {
   }
   ctx.restore();
 
-  // Counter-rotating inner crystal ring
-  ctx.save();
-  ctx.rotate(-time * 0.08);
-  for (let i = 0; i < 8; i++) {
-    const a0 = (i / 8) * Math.PI * 2;
-    const a1 = ((i + 1) / 8) * Math.PI * 2;
-    const col = i % 2 === 0 ? THEME.GOLDEN_GLASS : THEME.TURQUOISE;
-    ctx.fillStyle = hexAlpha(col, 0.32);
-    ctx.strokeStyle = hexAlpha(THEME.GOLDEN_GLASS, 0.55);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(a0) * radius * 0.42, Math.sin(a0) * radius * 0.42);
-    ctx.lineTo(Math.cos((a0 + a1) * 0.5) * radius * 0.56, Math.sin((a0 + a1) * 0.5) * radius * 0.56);
-    ctx.lineTo(Math.cos(a1) * radius * 0.42, Math.sin(a1) * radius * 0.42);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Outer lead-line ring
   ctx.strokeStyle = hexAlpha(THEME.GOLDEN_GLASS, 0.6);
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(0, 0, radius * 0.92, 0, Math.PI * 2);
   ctx.stroke();
-
   ctx.restore();
 }
 
@@ -157,19 +148,19 @@ function runLoadingScreen(onReady) {
     fill.style.width = `${pct}%`;
     bar.setAttribute('aria-valuenow', String(pct));
     if (pct < 100) {
-      setTimeout(step, 90);
+      setTimeout(step, 70);
     } else {
       setTimeout(() => {
         loader.classList.add('is-done');
         onReady();
         setTimeout(() => loader.remove(), 450);
-      }, 140);
+      }, 100);
     }
   };
-  setTimeout(step, 60);
+  setTimeout(step, 50);
 }
 
-// Menu state
+// --- MENU STATE ---
 let menuKeyHandler = null;
 const menuState = {
   enter(eng) {
@@ -179,7 +170,6 @@ const menuState = {
 
     const overlay = document.createElement('div');
     overlay.className = 'menu-overlay screen-enter';
-
     const card = document.createElement('div');
     card.className = 'glass-panel glass-panel--arch glass-panel--shimmer menu-card';
     card.innerHTML = `
@@ -197,7 +187,7 @@ const menuState = {
         onClick: () => {
           const nextLvl = getNextUnlockedLevel();
           eng.shared.currentLevel = nextLvl;
-          eng.setState(GAME_STATES.LEVEL_INTRO, { levelId: nextLvl });
+          eng.setState(GAME_STATES.PLAYING, { levelId: nextLvl, fresh: true });
         },
       }),
       createGlassButton({
@@ -268,6 +258,206 @@ const menuState = {
   },
 };
 
+// --- PLAYING STATE ---
+let activeRuntime = null;
+let dragTarget = null;
+let tutorialStep = 0;
+let levelElapsed = 0;
+
+function initLevelSession(levelId) {
+  activeRuntime = createLevelRuntime(levelId);
+  const cfg = activeRuntime.config;
+  engine.shared.currentLevel = cfg.id;
+  engine.shared.activeRuntime = activeRuntime;
+
+  background.setPreset(cfg.theme.backgroundPreset);
+  board.setNetworks(activeRuntime.networks);
+  symmetry.configure(activeRuntime.networks);
+  tides.configure(cfg.tide);
+  stability.reset(cfg.stability);
+  tutorialStep = 0;
+  levelElapsed = 0;
+}
+
+const inputController = new InputController(engine, {
+  onSelectShard: (delta) => {
+    board.selectShardDelta(delta);
+    if (activeRuntime?.config.id === 1 && tutorialStep === 0) tutorialStep = 1;
+  },
+  onSwitchNetwork: () => {
+    if (board.switchNetwork(1)) {
+      const net = board.getActiveNetwork();
+      showToast(`Network: ${net.name}`, 1200);
+    }
+  },
+  onConfirm: () => {
+    shardManager.confirmSelected();
+    const net = board.getActiveNetwork();
+    if (net) symmetry.alignTowardTarget(net.id, 0.75);
+  },
+  onToggleAssist: () => {
+    const on = symmetry.toggleAssist();
+    showToast(`Alignment Assist: ${on ? 'ON' : 'OFF'}`, 1300);
+  },
+  onPause: () => {
+    engine.setState(GAME_STATES.PAUSED);
+  },
+  onRestart: () => {
+    initLevelSession(engine.shared.currentLevel);
+    showToast('Chamber restarted', 1200);
+  },
+  onPointerDown: (x, y) => {
+    const hit = shardManager.hitTest(x, y);
+    if (!hit) return false;
+    board.activeNetworkIndex = hit.networkIndex;
+    board.selectedShardIndex = hit.shardIndex;
+    if (hit.type === 'shard') {
+      dragTarget = hit;
+      if (activeRuntime?.config.id === 1 && tutorialStep === 0) tutorialStep = 1;
+      return true;
+    }
+    return false;
+  },
+  onPointerDrag: (x, y) => {
+    if (!dragTarget) return;
+    shardManager.dragToPoint(dragTarget.shard, dragTarget.track, x, y);
+    if (activeRuntime?.config.id === 1 && tutorialStep === 1) tutorialStep = 2;
+  },
+  onPointerUp: () => {
+    dragTarget = null;
+  },
+});
+
+const playingState = {
+  enter(eng, prevState, payload = {}) {
+    uiRoot.innerHTML = '';
+    if (payload.fresh || !activeRuntime || prevState !== GAME_STATES.PAUSED) {
+      initLevelSession(payload.levelId || eng.shared.currentLevel || 1);
+    }
+    inputController.attach();
+  },
+  exit() {
+    inputController.detach();
+    dragTarget = null;
+    uiRoot.innerHTML = '';
+  },
+  update(dt, eng) {
+    if (!activeRuntime) return;
+    levelElapsed += dt;
+    const cfg = activeRuntime.config;
+
+    // Keyboard sliding
+    const slideDir = inputController.getSlideInput();
+    if (slideDir !== 0) {
+      shardManager.slideSelected(slideDir, dt);
+      if (cfg.id === 1 && tutorialStep <= 1) tutorialStep = 2;
+    }
+
+    // Current nudge (Level 4+)
+    if (cfg.tide.currentNudge) {
+      const nudgeDir = tides.mode === 'flood' ? -1 : 1;
+      for (const net of activeRuntime.networks) {
+        for (const s of net.shards) {
+          shardManager.nudgeShard(s, nudgeDir * cfg.tide.currentNudge * dt);
+        }
+      }
+    }
+
+    tides.update(dt, {
+      onWarning: () => showToast('Tide Reversal Imminent!', 2200),
+      onReversal: (mode) => showToast(`Tide Reversed: ${mode.toUpperCase()}`, 1800),
+    });
+    background.setTideMode(tides.mode);
+
+    symmetry.update(dt);
+    shardManager.update(dt);
+    board.update(dt);
+
+    const readings = voltageSystem.evaluateNetworks(activeRuntime.networks, tides.getState(), symmetry);
+    const activeNet = board.getActiveNetwork();
+    twinMotors.update(dt, activeNet?.reading);
+    voltageSystem.update(dt);
+
+    stability.update(dt, readings, {
+      onStabilized: () => {
+        if (tides.reversalsSurvived >= (cfg.requiredCycles || 0)) {
+          eng.setState(cfg.id === 5 ? GAME_STATES.VICTORY : GAME_STATES.LEVEL_COMPLETE, {
+            levelId: cfg.id,
+            time: levelElapsed,
+          });
+        } else {
+          // Keep holding until required tide cycles are survived
+          stability.completed = false;
+          stability.holdTime = cfg.stability.requiredHoldTime * 0.9;
+        }
+      },
+      onCritical: (reason) => {
+        eng.setState(GAME_STATES.GAME_OVER, { levelId: cfg.id, reason });
+      },
+    });
+    board.prismCharge = stability.prismCharge;
+
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    if (!activeRuntime) return;
+    const cfg = activeRuntime.config;
+    const activeNet = board.getActiveNetwork();
+
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    tides.render(ctx, eng.logicalWidth, eng.logicalHeight);
+
+    if (activeNet?.reading) {
+      voltageSystem.renderBeams(
+        ctx,
+        board,
+        twinMotors.motorAPos,
+        twinMotors.motorBPos,
+        activeNet.reading,
+        activeNet.vTotal
+      );
+    }
+
+    board.render(ctx, activeNet?.color || cfg.theme.accentColors[1]);
+    if (activeNet) {
+      symmetry.render(ctx, board, activeNet.id);
+    }
+    shardManager.render(ctx);
+
+    if (activeNet?.reading) {
+      twinMotors.render(ctx, activeNet.reading, activeNet.vTotal);
+    }
+
+    const isRising = Boolean(activeNet?.reading?.balanced);
+    stability.renderVial(ctx, 1185, 520, isRising);
+
+    // Level title & Level 1 tutorial callout on canvas
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = THEME.GOLDEN_GLASS;
+    ctx.font = '700 20px Cinzel, serif';
+    ctx.fillText(`LEVEL ${cfg.id}: ${cfg.name.toUpperCase()}`, eng.logicalWidth / 2, 42);
+
+    if (cfg.id === 1 && cfg.tutorialHints && cfg.tutorialHints[tutorialStep]) {
+      const hint = cfg.tutorialHints[tutorialStep].text;
+      ctx.fillStyle = hexAlpha(THEME.MIDNIGHT_OCEAN, 0.85);
+      ctx.strokeStyle = hexAlpha(THEME.GOLDEN_GLASS, 0.8);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(eng.logicalWidth / 2 - 330, eng.logicalHeight - 76, 660, 44, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = THEME.PEARL_WHITE;
+      ctx.font = '600 15px Nunito, sans-serif';
+      ctx.fillText(hint, eng.logicalWidth / 2, eng.logicalHeight - 49);
+    }
+    ctx.restore();
+
+    particles.render(ctx);
+  },
+};
+
 function createPlaceholderScreen(title, backTarget = GAME_STATES.MENU) {
   let keyFn = null;
   return {
@@ -281,7 +471,7 @@ function createPlaceholderScreen(title, backTarget = GAME_STATES.MENU) {
         <div class="screen-header">
           <h2 class="screen-title">${title}</h2>
         </div>
-        <p style="margin:0;color:var(--c-pearl-white)">Chamber module preparing in upcoming phases.</p>
+        <p style="margin:0;color:var(--c-pearl-white)">Chamber screen ready for upcoming UI phase.</p>
       `;
       const backBtn = createGlassButton({
         label: 'BACK',
@@ -320,12 +510,12 @@ function createPlaceholderScreen(title, backTarget = GAME_STATES.MENU) {
 }
 
 engine.registerState(GAME_STATES.MENU, menuState);
+engine.registerState(GAME_STATES.PLAYING, playingState);
 engine.registerState(GAME_STATES.LEVEL_SELECT, createPlaceholderScreen('LEVEL SELECT'));
 engine.registerState(GAME_STATES.HOW_TO_PLAY, createPlaceholderScreen('HOW TO PLAY'));
 engine.registerState(GAME_STATES.SETTINGS, createPlaceholderScreen('SETTINGS'));
 engine.registerState(GAME_STATES.CREDITS, createPlaceholderScreen('CREDITS'));
 engine.registerState(GAME_STATES.LEVEL_INTRO, createPlaceholderScreen('LEVEL INTRO', GAME_STATES.LEVEL_SELECT));
-engine.registerState(GAME_STATES.PLAYING, createPlaceholderScreen('PLAYING', GAME_STATES.PAUSED));
 engine.registerState(GAME_STATES.PAUSED, createPlaceholderScreen('PAUSED', GAME_STATES.PLAYING));
 engine.registerState(GAME_STATES.LEVEL_COMPLETE, createPlaceholderScreen('LEVEL RESTORED'));
 engine.registerState(GAME_STATES.GAME_OVER, createPlaceholderScreen('THE PRISM IS UNSTABLE'));
