@@ -1048,12 +1048,230 @@ const victoryState = {
   },
 };
 
+// --- HOW TO PLAY STATE ---
+let howKeyFn = null;
+const HOW_PAGES = [
+  {
+    title: '1. Symmetry-Shard Potentiometer',
+    icon: ICONS.shard,
+    body: 'Each stained-glass rose window houses crystal shards on glowing tracks. Sliding a shard divides 100 V (or chamber voltage) between Twin Motors A and B.',
+    practice: true,
+  },
+  {
+    title: '2. Reading Twin-Motor Targets',
+    icon: ICONS.motor,
+    body: 'Turquoise (✓) means in tolerance and spinning smoothly. Golden Glass (~) means near tolerance. Rose Pink (!) means stalling. Keep both motors Turquoise to fill the Stability Vial.',
+  },
+  {
+    title: '3. Correcting Symmetry Axes',
+    icon: ICONS.axis,
+    body: 'Misaligned or rotating axes add voltage error. Press [Q] to reveal Golden Glass alignment guides, and press [Space] (or tap Confirm) to snap and stabilize the active axis.',
+  },
+  {
+    title: '4. Ebb & Flood Tides',
+    icon: ICONS.wave,
+    body: 'Ebb (Crystal Blue →) and Flood (Violet Prism ←) tides reverse current flow! Watch for the Golden Glass pulse and screen ripple 3 seconds before reversal, then rebalance your shards.',
+  },
+];
+
+const howToPlayState = {
+  enter(eng, _prev, payload = {}) {
+    const returnTo = payload.returnTo || GAME_STATES.MENU;
+    let pageIdx = 0;
+    uiRoot.innerHTML = '';
+
+    const shell = document.createElement('div');
+    shell.className = 'screen-shell screen-enter';
+    const panel = document.createElement('div');
+    panel.className = 'glass-panel glass-panel--arch screen-panel';
+    panel.innerHTML = `
+      <div class="screen-header">
+        <h2 class="screen-title">HOW TO PLAY</h2>
+        <div data-ref="backMount"></div>
+      </div>
+      <div data-ref="pageContent" style="display:flex;flex-direction:column;gap:14px;"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;">
+        <div data-ref="prevMount"></div>
+        <div data-ref="dots" style="display:flex;gap:8px;align-items:center;"></div>
+        <div data-ref="nextMount"></div>
+      </div>
+    `;
+
+    const backBtn = createGlassButton({
+      label: 'BACK',
+      variant: 'secondary',
+      icon: ICONS.arrowLeft,
+      onClick: () => eng.setState(returnTo),
+    });
+    panel.querySelector('[data-ref="backMount"]').appendChild(backBtn);
+
+    const contentEl = panel.querySelector('[data-ref="pageContent"]');
+    const dotsEl = panel.querySelector('[data-ref="dots"]');
+    const prevBtn = createGlassButton({
+      label: 'PREVIOUS',
+      variant: 'secondary',
+      icon: ICONS.arrowLeft,
+      onClick: () => {
+        pageIdx = Math.max(0, pageIdx - 1);
+        renderPage();
+      },
+    });
+    const nextBtn = createGlassButton({
+      label: 'NEXT',
+      variant: 'primary',
+      icon: ICONS.arrowRight,
+      onClick: () => {
+        pageIdx = Math.min(HOW_PAGES.length - 1, pageIdx + 1);
+        renderPage();
+      },
+    });
+    panel.querySelector('[data-ref="prevMount"]').appendChild(prevBtn);
+    panel.querySelector('[data-ref="nextMount"]').appendChild(nextBtn);
+
+    function renderPage() {
+      const p = HOW_PAGES[pageIdx];
+      contentEl.innerHTML = `
+        <div style="display:flex;align-items:center;gap:10px;color:var(--c-golden-glass);font-family:var(--font-display);font-size:1.15rem;">
+          ${p.icon}<span>${p.title}</span>
+        </div>
+        <p style="margin:0;color:var(--c-pearl-white);line-height:1.55;">${p.body}</p>
+      `;
+
+      if (p.practice) {
+        const box = document.createElement('div');
+        box.className = 'glass-panel';
+        box.style.cssText = 'padding:14px;display:flex;flex-direction:column;gap:10px;';
+        box.innerHTML = `
+          <div style="font-size:0.88rem;color:var(--c-crystal-blue);font-weight:700;">INTERACTIVE PRACTICE (Target: A = 60 V, B = 40 V)</div>
+          <input type="range" min="0" max="100" value="25" class="glass-slider" style="width:100%;" aria-label="Practice Shard Position" />
+          <div style="display:flex;justify-content:space-between;font-weight:700;">
+            <span data-p="a">Motor A: 25 V</span>
+            <span data-p="b">Motor B: 75 V</span>
+          </div>
+        `;
+        const slider = box.querySelector('input');
+        const outA = box.querySelector('[data-p="a"]');
+        const outB = box.querySelector('[data-p="b"]');
+        const updatePractice = () => {
+          const a = Number(slider.value);
+          const b = 100 - a;
+          const ok = Math.abs(a - 60) <= 5;
+          outA.textContent = `Motor A: ${a} V ${ok ? '✓' : ''}`;
+          outB.textContent = `Motor B: ${b} V ${ok ? '✓' : ''}`;
+          outA.style.color = ok ? THEME.TURQUOISE : THEME.GOLDEN_GLASS;
+          outB.style.color = ok ? THEME.TURQUOISE : THEME.GOLDEN_GLASS;
+        };
+        slider.addEventListener('input', updatePractice);
+        updatePractice();
+        contentEl.appendChild(box);
+      }
+
+      dotsEl.innerHTML = HOW_PAGES.map((_, idx) =>
+        `<span style="width:10px;height:10px;border-radius:50%;background:${idx === pageIdx ? THEME.GOLDEN_GLASS : 'rgba(243,241,233,0.28)'};display:inline-block;"></span>`
+      ).join('');
+      prevBtn.classList.toggle('is-locked', pageIdx === 0);
+      nextBtn.classList.toggle('is-locked', pageIdx === HOW_PAGES.length - 1);
+    }
+
+    renderPage();
+    shell.appendChild(panel);
+    uiRoot.appendChild(shell);
+    backBtn.focus();
+
+    howKeyFn = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        eng.setState(returnTo);
+      } else if (e.key === 'ArrowRight') {
+        pageIdx = Math.min(HOW_PAGES.length - 1, pageIdx + 1);
+        renderPage();
+      } else if (e.key === 'ArrowLeft') {
+        pageIdx = Math.max(0, pageIdx - 1);
+        renderPage();
+      }
+    };
+    window.addEventListener('keydown', howKeyFn);
+  },
+  exit() {
+    if (howKeyFn) {
+      window.removeEventListener('keydown', howKeyFn);
+      howKeyFn = null;
+    }
+    uiRoot.innerHTML = '';
+  },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    particles.render(ctx);
+  },
+};
+
+// --- CREDITS STATE ---
+let creditsKeyFn = null;
+const creditsState = {
+  enter(eng) {
+    uiRoot.innerHTML = '';
+    const shell = document.createElement('div');
+    shell.className = 'screen-shell screen-enter';
+    const panel = document.createElement('div');
+    panel.className = 'glass-panel glass-panel--arch screen-panel';
+    panel.innerHTML = `
+      <div class="screen-header">
+        <h2 class="screen-title">CREDITS</h2>
+        <div data-ref="backMount"></div>
+      </div>
+      <div style="display:grid;gap:12px;color:var(--c-pearl-white);">
+        <div><strong style="color:var(--c-golden-glass)">KALEIDO POTENTIOMETER — THE TIDAL PRISM (G1183)</strong></div>
+        <div>World & Theme: <em>The Sunken Glass Kingdom</em> — procedural HTML5 Canvas stained-glass & CSS3 architecture.</div>
+        <div>Audio: Procedural Web Audio API synthesis (zero external copyrighted assets).</div>
+        <div>Controls: <code>A/D</code> or <code>◀/▶</code> Slide • <code>W/S</code> Select Shard • <code>E</code> Switch Network • <code>Q</code> Assist • <code>Space</code> Confirm • <code>R</code> Restart • <code>ESC</code> Pause.</div>
+      </div>
+    `;
+    const backBtn = createGlassButton({
+      label: 'BACK',
+      variant: 'secondary',
+      icon: ICONS.arrowLeft,
+      onClick: () => eng.setState(GAME_STATES.MENU),
+    });
+    panel.querySelector('[data-ref="backMount"]').appendChild(backBtn);
+    shell.appendChild(panel);
+    uiRoot.appendChild(shell);
+    backBtn.focus();
+
+    creditsKeyFn = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        eng.setState(GAME_STATES.MENU);
+      }
+    };
+    window.addEventListener('keydown', creditsKeyFn);
+  },
+  exit() {
+    if (creditsKeyFn) {
+      window.removeEventListener('keydown', creditsKeyFn);
+      creditsKeyFn = null;
+    }
+    uiRoot.innerHTML = '';
+  },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    particles.render(ctx);
+  },
+};
+
 engine.registerState(GAME_STATES.MENU, menuState);
 engine.registerState(GAME_STATES.PLAYING, playingState);
 engine.registerState(GAME_STATES.LEVEL_SELECT, createPlaceholderScreen('LEVEL SELECT'));
-engine.registerState(GAME_STATES.HOW_TO_PLAY, createPlaceholderScreen('HOW TO PLAY'));
+engine.registerState(GAME_STATES.HOW_TO_PLAY, howToPlayState);
 engine.registerState(GAME_STATES.SETTINGS, createPlaceholderScreen('SETTINGS'));
-engine.registerState(GAME_STATES.CREDITS, createPlaceholderScreen('CREDITS'));
+engine.registerState(GAME_STATES.CREDITS, creditsState);
 engine.registerState(GAME_STATES.LEVEL_INTRO, levelIntroState);
 engine.registerState(GAME_STATES.PAUSED, pausedState);
 engine.registerState(GAME_STATES.LEVEL_COMPLETE, levelCompleteState);
