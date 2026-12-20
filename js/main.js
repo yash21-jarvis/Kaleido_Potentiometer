@@ -214,7 +214,7 @@ const menuState = {
         onClick: () => {
           const nextLvl = getNextUnlockedLevel();
           eng.shared.currentLevel = nextLvl;
-          eng.setState(GAME_STATES.PLAYING, { levelId: nextLvl, fresh: true });
+          eng.setState(GAME_STATES.LEVEL_INTRO, { levelId: nextLvl });
         },
       }),
       createGlassButton({
@@ -356,11 +356,31 @@ const inputController = new InputController(engine, {
   },
 });
 
+const seenMechanicBanners = new Set();
+
+function showMechanicBanner(text) {
+  const banner = document.createElement('div');
+  banner.className = 'glass-panel screen-enter';
+  banner.style.cssText = 'position:fixed;top:76px;left:50%;transform:translateX(-50%);padding:12px 22px;z-index:25;max-width:680px;text-align:center;border-color:var(--c-golden-glass);';
+  banner.innerHTML = `<strong style="color:var(--c-golden-glass)">NEW MECHANIC:</strong> <span>${text}</span>`;
+  document.body.appendChild(banner);
+  setTimeout(() => {
+    banner.style.opacity = '0';
+    banner.style.transition = 'opacity 0.4s ease';
+    setTimeout(() => banner.remove(), 420);
+  }, 4200);
+}
+
 const playingState = {
   enter(eng, prevState, payload = {}) {
     uiRoot.innerHTML = '';
     if (payload.fresh || !activeRuntime || prevState !== GAME_STATES.PAUSED) {
       initLevelSession(payload.levelId || eng.shared.currentLevel || 1);
+      const cfg = activeRuntime.config;
+      if (cfg.newMechanicBanner && !seenMechanicBanners.has(cfg.id)) {
+        seenMechanicBanners.add(cfg.id);
+        showMechanicBanner(cfg.newMechanicBanner);
+      }
     }
     hud.mount(activeRuntime.config);
     inputController.attach();
@@ -684,14 +704,155 @@ function createPlaceholderScreen(title, backTarget = GAME_STATES.MENU) {
   };
 }
 
+// --- LEVEL INTRO STATE ---
+let introKeyFn = null;
+const levelIntroState = {
+  enter(eng, _prev, payload = {}) {
+    const levelId = payload.levelId || eng.shared.currentLevel || 1;
+    eng.shared.currentLevel = levelId;
+    const cfg = getLevelConfig(levelId);
+    background.setPreset(cfg.theme.backgroundPreset);
+    uiRoot.innerHTML = '';
+
+    const shell = document.createElement('div');
+    shell.className = 'modal-backdrop screen-enter';
+    const card = document.createElement('div');
+    card.className = 'glass-panel glass-panel--arch modal-card';
+
+    const mechIcons = (cfg.mechanics || []).map((m) => `<span title="${m}">${ICONS[m] || ''}</span>`).join(' ');
+    card.innerHTML = `
+      <div style="color:var(--c-crystal-blue);font-size:0.85rem;letter-spacing:0.16em;">${cfg.subtitle.toUpperCase()}</div>
+      <h2 class="screen-title">${cfg.name.toUpperCase()}</h2>
+      <p style="margin:0;color:var(--c-pearl-white)">${cfg.objective}</p>
+      <div style="display:flex;gap:14px;align-items:center;color:var(--c-golden-glass);margin:6px 0;">${mechIcons}</div>
+      <div class="modal-actions"></div>
+    `;
+    const actions = card.querySelector('.modal-actions');
+    const startBtn = createGlassButton({
+      label: 'START CHAMBER',
+      variant: 'primary',
+      icon: ICONS.play,
+      onClick: () => eng.setState(GAME_STATES.PLAYING, { levelId: cfg.id, fresh: true }),
+    });
+    const backBtn = createGlassButton({
+      label: 'BACK',
+      variant: 'secondary',
+      icon: ICONS.arrowLeft,
+      onClick: () => eng.setState(GAME_STATES.LEVEL_SELECT),
+    });
+    actions.append(startBtn, backBtn);
+    shell.appendChild(card);
+    uiRoot.appendChild(shell);
+    startBtn.focus();
+
+    introKeyFn = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        eng.setState(GAME_STATES.LEVEL_SELECT);
+      }
+    };
+    window.addEventListener('keydown', introKeyFn);
+  },
+  exit() {
+    if (introKeyFn) {
+      window.removeEventListener('keydown', introKeyFn);
+      introKeyFn = null;
+    }
+    uiRoot.innerHTML = '';
+  },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    particles.render(ctx);
+  },
+};
+
+// --- PAUSED STATE ---
+let pauseKeyFn = null;
+const pausedState = {
+  enter(eng) {
+    uiRoot.innerHTML = '';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop screen-enter';
+    const card = document.createElement('div');
+    card.className = 'glass-panel glass-panel--arch modal-card';
+    card.innerHTML = `
+      <h2 class="screen-title">CHAMBER PAUSED</h2>
+      <p style="margin:0;color:var(--c-crystal-blue)">Timers, tides, and axes are suspended.</p>
+      <div class="modal-actions"></div>
+    `;
+    const actions = card.querySelector('.modal-actions');
+
+    const resumeBtn = createGlassButton({
+      label: 'RESUME',
+      variant: 'primary',
+      icon: ICONS.play,
+      onClick: () => eng.setState(GAME_STATES.PLAYING),
+    });
+    const restartBtn = createGlassButton({
+      label: 'RESTART LEVEL',
+      variant: 'secondary',
+      onClick: () => eng.setState(GAME_STATES.PLAYING, { levelId: eng.shared.currentLevel, fresh: true }),
+    });
+    const howBtn = createGlassButton({
+      label: 'HOW TO PLAY',
+      variant: 'secondary',
+      icon: ICONS.axis,
+      onClick: () => eng.setState(GAME_STATES.HOW_TO_PLAY, { returnTo: GAME_STATES.PAUSED }),
+    });
+    const settingsBtn = createGlassButton({
+      label: 'SETTINGS',
+      variant: 'secondary',
+      icon: ICONS.sound,
+      onClick: () => eng.setState(GAME_STATES.SETTINGS, { returnTo: GAME_STATES.PAUSED }),
+    });
+    const menuBtn = createGlassButton({
+      label: 'MAIN MENU',
+      variant: 'ghost',
+      onClick: () => eng.setState(GAME_STATES.MENU),
+    });
+
+    actions.append(resumeBtn, restartBtn, howBtn, settingsBtn, menuBtn);
+    backdrop.appendChild(card);
+    uiRoot.appendChild(backdrop);
+    resumeBtn.focus();
+
+    pauseKeyFn = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        eng.setState(GAME_STATES.PLAYING);
+      }
+    };
+    window.addEventListener('keydown', pauseKeyFn);
+  },
+  exit() {
+    if (pauseKeyFn) {
+      window.removeEventListener('keydown', pauseKeyFn);
+      pauseKeyFn = null;
+    }
+    uiRoot.innerHTML = '';
+  },
+  update(dt, eng) {
+    background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
+    particles.update(dt, eng.logicalWidth, eng.logicalHeight);
+  },
+  render(ctx, eng) {
+    background.render(ctx, eng.logicalWidth, eng.logicalHeight);
+    particles.render(ctx);
+  },
+};
+
 engine.registerState(GAME_STATES.MENU, menuState);
 engine.registerState(GAME_STATES.PLAYING, playingState);
 engine.registerState(GAME_STATES.LEVEL_SELECT, createPlaceholderScreen('LEVEL SELECT'));
 engine.registerState(GAME_STATES.HOW_TO_PLAY, createPlaceholderScreen('HOW TO PLAY'));
 engine.registerState(GAME_STATES.SETTINGS, createPlaceholderScreen('SETTINGS'));
 engine.registerState(GAME_STATES.CREDITS, createPlaceholderScreen('CREDITS'));
-engine.registerState(GAME_STATES.LEVEL_INTRO, createPlaceholderScreen('LEVEL INTRO', GAME_STATES.LEVEL_SELECT));
-engine.registerState(GAME_STATES.PAUSED, createPlaceholderScreen('PAUSED', GAME_STATES.PLAYING));
+engine.registerState(GAME_STATES.LEVEL_INTRO, levelIntroState);
+engine.registerState(GAME_STATES.PAUSED, pausedState);
 engine.registerState(GAME_STATES.LEVEL_COMPLETE, createPlaceholderScreen('LEVEL RESTORED'));
 engine.registerState(GAME_STATES.GAME_OVER, createPlaceholderScreen('THE PRISM IS UNSTABLE'));
 engine.registerState(GAME_STATES.VICTORY, createPlaceholderScreen('THE TIDAL PRISM IS RESTORED'));
