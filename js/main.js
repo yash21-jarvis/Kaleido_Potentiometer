@@ -432,6 +432,9 @@ const playingState = {
     const isRising = Boolean(activeNet?.reading?.balanced);
     stability.renderVial(ctx, 1185, 520, isRising);
 
+    // Level-specific chamber UI flavour on canvas
+    renderLevelFlavour(ctx, cfg, activeRuntime, board, eng.logicalWidth, eng.logicalHeight);
+
     // Level title & Level 1 tutorial callout on canvas
     ctx.save();
     ctx.textAlign = 'center';
@@ -457,6 +460,37 @@ const playingState = {
     particles.render(ctx);
   },
 };
+
+function renderLevelFlavour(ctx, cfg, runtime, brd, width, height) {
+  if (!runtime || !cfg.theme) return;
+  const flavour = cfg.theme.uiFlavour;
+  if (flavour === 'twin-lanes') {
+    // Level 2: Two split glass lane chips showing both independent circuits
+    ctx.save();
+    runtime.networks.forEach((net, idx) => {
+      const y = idx === 0 ? 115 : height - 115;
+      const isSel = idx === brd.activeNetworkIndex;
+      const ok = net.reading?.balanced;
+      ctx.fillStyle = hexAlpha(THEME.MIDNIGHT_OCEAN, 0.78);
+      ctx.strokeStyle = isSel ? THEME.GOLDEN_GLASS : hexAlpha(net.color, 0.6);
+      ctx.lineWidth = isSel ? 2.2 : 1.4;
+      ctx.beginPath();
+      ctx.roundRect(width / 2 - 210, y - 18, 420, 36, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = ok ? THEME.TURQUOISE : net.color;
+      ctx.font = '700 13px Nunito, sans-serif';
+      ctx.textAlign = 'center';
+      const r = net.reading;
+      const txt = r
+        ? `${net.name}: A ${Math.round(r.motorA)}/${net.targetA}V • B ${Math.round(r.motorB)}/${net.targetB}V ${ok ? '✓' : ''}`
+        : net.name;
+      ctx.fillText(txt, width / 2, y + 5);
+    });
+    ctx.restore();
+  }
+}
 
 function createPlaceholderScreen(title, backTarget = GAME_STATES.MENU) {
   let keyFn = null;
