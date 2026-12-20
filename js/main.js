@@ -553,6 +553,31 @@ function renderLevelFlavour(ctx, cfg, runtime, brd, width, height) {
       ctx.fillText(net.name, x, y + 36);
     });
     ctx.restore();
+  } else if (flavour === 'reactor') {
+    // Level 5: Five network chips arranged around the central prism reactor
+    ctx.save();
+    const ringR = brd.radius + 42;
+    runtime.networks.forEach((net, idx) => {
+      const a = -Math.PI / 2 + ((idx - 2) * 0.42);
+      const x = brd.cx + Math.cos(a) * ringR;
+      const y = brd.cy + Math.sin(a) * ringR;
+      const isSel = idx === brd.activeNetworkIndex;
+      const ok = net.reading?.balanced;
+
+      ctx.fillStyle = ok ? hexAlpha(THEME.GOLDEN_GLASS, 0.35) : hexAlpha(THEME.MIDNIGHT_OCEAN, 0.85);
+      ctx.strokeStyle = isSel ? THEME.PEARL_WHITE : ok ? THEME.GOLDEN_GLASS : net.color;
+      ctx.lineWidth = isSel ? 2.6 : 1.6;
+      ctx.beginPath();
+      ctx.arc(x, y, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = ok ? THEME.GOLDEN_GLASS : THEME.PEARL_WHITE;
+      ctx.font = '700 12px Cinzel, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(ok ? '✦' : `N${idx + 1}`, x, y + 4);
+    });
+    ctx.restore();
   }
 }
 
