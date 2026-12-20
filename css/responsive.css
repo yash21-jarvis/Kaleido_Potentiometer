@@ -1,1 +1,85 @@
-/* Desktop & mobile responsive rules (populated in Phase 25) */
+/* Desktop, Tablet & Mobile Responsive Rules */
+
+.portrait-hint {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .hud-motor-card {
+    width: 136px;
+    padding: 8px 10px;
+    font-size: 0.78rem;
+  }
+
+  .hud-motor-card__readout {
+    font-size: 0.9rem;
+  }
+
+  .hud-controls-bar .glass-btn {
+    padding: 8px 12px;
+    font-size: 0.84rem;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 640px) {
+  .screen-panel {
+    padding: var(--space-2);
+    max-height: 92vh;
+  }
+
+  .menu-card {
+    padding: var(--space-3) var(--space-2);
+  }
+
+  .hud-layer {
+    padding: var(--space-1);
+  }
+
+  .hud-box {
+    padding: 8px 10px;
+    font-size: 0.78rem;
+  }
+
+  .hud-middle {
+    align-items: flex-end;
+    padding-bottom: 4px;
+  }
+
+  .hud-motor-card {
+    width: 118px;
+    padding: 6px 8px;
+  }
+
+  .hud-bottom {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hud-controls-bar {
+    justify-content: center;
+  }
+
+  .hud-status-strip {
+    justify-content: space-around;
+    font-size: 0.76rem;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 768px) {
+  .portrait-hint {
+    display: block;
+    position: fixed;
+    top: 54px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(7, 29, 53, 0.78);
+    border: 1px solid var(--lead-line);
+    color: var(--c-crystal-blue);
+    font-size: 0.75rem;
+    pointer-events: none;
+    z-index: 20;
+  }
+}

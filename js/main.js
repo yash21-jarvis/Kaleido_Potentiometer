@@ -692,57 +692,6 @@ function renderLevelFlavour(ctx, cfg, runtime, brd, width, height) {
   }
 }
 
-function createPlaceholderScreen(title, backTarget = GAME_STATES.MENU) {
-  let keyFn = null;
-  return {
-    enter(eng) {
-      uiRoot.innerHTML = '';
-      const shell = document.createElement('div');
-      shell.className = 'screen-shell screen-enter';
-      const panel = document.createElement('div');
-      panel.className = 'glass-panel glass-panel--arch screen-panel';
-      panel.innerHTML = `
-        <div class="screen-header">
-          <h2 class="screen-title">${title}</h2>
-        </div>
-        <p style="margin:0;color:var(--c-pearl-white)">Chamber screen ready for upcoming UI phase.</p>
-      `;
-      const backBtn = createGlassButton({
-        label: 'BACK',
-        variant: 'secondary',
-        icon: ICONS.arrowLeft,
-        onClick: () => eng.setState(backTarget),
-      });
-      panel.querySelector('.screen-header').appendChild(backBtn);
-      shell.appendChild(panel);
-      uiRoot.appendChild(shell);
-      backBtn.focus();
-      keyFn = (e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          eng.setState(backTarget);
-        }
-      };
-      window.addEventListener('keydown', keyFn);
-    },
-    exit() {
-      if (keyFn) {
-        window.removeEventListener('keydown', keyFn);
-        keyFn = null;
-      }
-      uiRoot.innerHTML = '';
-    },
-    update(dt, eng) {
-      background.update(dt, particles, eng.logicalWidth, eng.logicalHeight);
-      particles.update(dt, eng.logicalWidth, eng.logicalHeight);
-    },
-    render(ctx, eng) {
-      background.render(ctx, eng.logicalWidth, eng.logicalHeight);
-      particles.render(ctx);
-    },
-  };
-}
-
 // --- LEVEL INTRO STATE ---
 let introKeyFn = null;
 const levelIntroState = {
