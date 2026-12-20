@@ -1,25 +1,37 @@
 /**
  * Kaleido Potentiometer — The Tidal Prism (G1183)
- * Entry point: Phase 1 initialization loop.
+ * Entry point: initializes GameEngine and registers states.
  */
 
+import { GameEngine, GAME_STATES } from './game.js';
+
 const canvas = document.getElementById('game-canvas');
-const ctx = canvas.getContext('2d');
+const engine = new GameEngine(canvas, {
+  logicalWidth: 1280,
+  logicalHeight: 720,
+  maxDelta: 0.05,
+});
 
-function resizeCanvas() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.floor(window.innerWidth * dpr);
-  canvas.height = Math.floor(window.innerHeight * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+function createDefaultState(label) {
+  return {
+    enter() {},
+    exit() {},
+    update() {},
+    render(ctx, eng) {
+      ctx.fillStyle = '#071D35';
+      ctx.fillRect(0, 0, eng.logicalWidth, eng.logicalHeight);
+      ctx.fillStyle = '#F3F1E9';
+      ctx.font = '600 20px Cinzel, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, eng.logicalWidth / 2, eng.logicalHeight / 2);
+    },
+  };
 }
 
-window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
+Object.values(GAME_STATES).forEach((stateName) => {
+  engine.registerState(stateName, createDefaultState(`State: ${stateName}`));
+});
 
-function frame() {
-  ctx.fillStyle = '#071D35';
-  ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
-  requestAnimationFrame(frame);
-}
+engine.start(GAME_STATES.MENU);
 
-requestAnimationFrame(frame);
+window.__KALEIDO_ENGINE__ = engine;
